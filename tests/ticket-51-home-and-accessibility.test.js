@@ -12,6 +12,21 @@ function element(tagName, attributes = {}, children = []) {
     classList: { contains: (name) => classes.includes(name) },
     childNodes: children,
     firstChild: children[0] ?? null,
+    get textContent() { return children.map(child => child.nodeValue ?? child.textContent).join(''); },
+    closest(selector) {
+      // 这些测试只需要标签、类和精确属性选择器。
+      const selectors = selector.split(',').map(part => part.trim());
+      for (let current = node; current; current = current.parentElement) {
+        for (const part of selectors) {
+          const attribute = part.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+          if (attribute && current.hasAttribute(attribute[1]) &&
+              (attribute[2] === undefined || current.getAttribute(attribute[1]) === attribute[2])) return current;
+          if (part.startsWith('.') && current.classList.contains(part.slice(1))) return current;
+          if (part.toUpperCase() === current.tagName.toUpperCase()) return current;
+        }
+      }
+      return null;
+    },
     hasAttribute: (name) => Object.hasOwn(attributes, name),
     getAttribute: (name) => attributes[name] ?? null,
     setAttribute: (name, value) => { attributes[name] = value; },
@@ -24,6 +39,8 @@ const draft = { nodeType: 3, nodeValue: 'Build me a web app' };
 const pastedInsideDraft = element('BUTTON', { 'aria-label': 'Start Voice mode' });
 const composer = element('DIV', {
   role: 'combobox',
+  class: 'cursor-text',
+  'data-lexical-editor': 'true',
   contenteditable: 'true',
   'aria-label': 'Message input',
   title: 'Settings',
@@ -36,7 +53,25 @@ const ordinaryElement = element('DIV', { role: 'code', 'aria-label': 'Message in
 const protectedTextbox = element('DIV', { role: 'textbox', 'aria-label': 'Message input' });
 const protectedVoice = element('button', { 'aria-label': 'Start Voice mode' });
 const userMsgBox = element('DIV', { 'data-testid': 'user-message-content' }, [protectedTextbox, protectedVoice]);
-const body = element('BODY', {}, [toolbar, simpleComposer, ordinaryElement, userMsgBox]);
+const projectName = { nodeType: 3, nodeValue: 'Build' };
+const project = element('BUTTON', {
+  'data-testid': 'project-selector-trigger',
+  'aria-label': 'Select project, current: Build (main)',
+}, [projectName]);
+const location = element('BUTTON', {
+  'data-testid': 'location-selector-trigger',
+  'aria-label': 'Where the agent runs, current: This Computer',
+});
+const qrPath = element('PATH', { d: 'M1 1h2' });
+const qr = element('svg', { role: 'img', 'aria-label': 'Remote Control link' }, [qrPath]);
+const markdownEditor = element('DIV', {
+  role: 'textbox', 'data-lexical-editor': 'true', class: 'cursor-text', 'aria-label': 'Message input',
+});
+const protectedQR = element('svg', { role: 'img', 'aria-label': 'Remote Control link' });
+const codeBlock = element('PRE', {}, [markdownEditor, protectedQR]);
+const body = element('BODY', {}, [
+  toolbar, simpleComposer, ordinaryElement, userMsgBox, project, location, qr, codeBlock,
+]);
 let notifyObserver;
 const { translateString, translateNode } = loadTranslatorSandbox({
   document: { body, readyState: 'complete', addEventListener() {} },
@@ -85,6 +120,14 @@ assert.equal(protectedVoice.getAttribute('aria-label'), 'Start Voice mode');
 assert.equal(composer.getAttribute('title'), 'Settings');
 assert.equal(draft.nodeValue, 'Build me a web app');
 assert.equal(pastedInsideDraft.getAttribute('aria-label'), 'Start Voice mode');
+assert.equal(project.getAttribute('aria-label'), '选择项目，当前：Build (main)');
+assert.equal(projectName.nodeValue, 'Build');
+assert.equal(location.getAttribute('aria-label'), '智能体运行位置，当前：本机');
+assert.equal(qr.getAttribute('aria-label'), '远程控制链接');
+assert.equal(qrPath.getAttribute('d'), 'M1 1h2');
+assert.equal(markdownEditor.getAttribute('aria-label'), 'Message input');
+assert.equal(protectedQR.getAttribute('aria-label'), 'Remote Control link');
+
 
 // 动态 childList 挂载 .input-area（含 <textarea aria-label="Message input"> 与小写 tagName button）同样需可穿透
 const textareaComposer = element('TEXTAREA', { 'aria-label': 'Message input' });
@@ -98,11 +141,19 @@ composer.setAttribute('aria-label', 'Message input');
 voice.setAttribute('aria-label', 'End Voice mode');
 protectedTextbox.setAttribute('aria-label', 'Message input');
 protectedVoice.setAttribute('aria-label', 'Start Voice mode');
+project.setAttribute('aria-label', 'Select project, current: Build (worktree)');
+location.setAttribute('aria-label', 'Where the agent runs, current: Remote (Build host)');
+qr.setAttribute('aria-label', 'Remote Control link');
+markdownEditor.setAttribute('aria-label', 'Message input');
+protectedQR.setAttribute('aria-label', 'Remote Control link');
 notifyObserver([
   { type: 'attributes', target: composer, attributeName: 'aria-label' },
   { type: 'attributes', target: voice, attributeName: 'aria-label' },
   { type: 'attributes', target: protectedTextbox, attributeName: 'aria-label' },
   { type: 'attributes', target: protectedVoice, attributeName: 'aria-label' },
+  ...[project, location, qr, markdownEditor, protectedQR].map(target => ({
+    type: 'attributes', target, attributeName: 'aria-label',
+  })),
   { type: 'characterData', target: draft },
 ]);
 assert.equal(composer.getAttribute('aria-label'), '消息输入框');
@@ -110,4 +161,13 @@ assert.equal(voice.getAttribute('aria-label'), '结束语音模式');
 assert.equal(protectedTextbox.getAttribute('aria-label'), 'Message input');
 assert.equal(protectedVoice.getAttribute('aria-label'), 'Start Voice mode');
 assert.equal(draft.nodeValue, 'Build me a web app');
+assert.equal(project.getAttribute('aria-label'), '选择项目，当前：Build (worktree)');
+assert.equal(projectName.nodeValue, 'Build');
+assert.equal(location.getAttribute('aria-label'), '智能体运行位置，当前：远程 (Build host)');
+assert.equal(qr.getAttribute('aria-label'), '远程控制链接');
+assert.equal(markdownEditor.getAttribute('aria-label'), 'Message input');
+assert.equal(protectedQR.getAttribute('aria-label'), 'Remote Control link');
+location.setAttribute('aria-label', 'Where the agent runs, current: Build');
+notifyObserver([{ type: 'attributes', target: location, attributeName: 'aria-label' }]);
+assert.equal(location.getAttribute('aria-label'), '智能体运行位置，当前：Build');
 console.log('PASS: 首页文案、快捷键辅助名称、输入区穿透安全边界与属性变更');
