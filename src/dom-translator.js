@@ -5710,7 +5710,9 @@
     if (!rootNode || rootNode.nodeType !== Node.ELEMENT_NODE) return;
     if (isProtectedFromComposerLabel(rootNode)) return;
     const walk = (el) => {
-      if (!el || el.nodeType !== Node.ELEMENT_NODE || isNonComposerProtectedSelf(el)) return;
+      if (!el || el.nodeType !== Node.ELEMENT_NODE) return;
+      translateControlAriaLabel(el);
+      if (isNonComposerProtectedSelf(el)) return;
       translateComposerLabel(el, true);
       // 抵达真实编辑区本体（contenteditable / Lexical）后立即剪枝，绝不遍历用户粘贴的大量草稿子节点
       if (isEditableSurface(el)) return;
@@ -5771,8 +5773,48 @@
     }
   }
 
+  // 只翻译已知控件的辅助名称，保留项目名称、编辑器正文以及 SVG 内容。
+  function translateControlAriaLabel(node) {
+    if (node.nodeType !== Node.ELEMENT_NODE || !node.getAttribute) return;
+    const label = node.getAttribute('aria-label');
+    if (!label) return;
+    const tag = (node.tagName || '').toUpperCase();
+
+    if (label === 'Message input' && tag === 'DIV' &&
+        (node.getAttribute('role') === 'textbox' || node.getAttribute('role') === 'combobox') &&
+        isEditableSurface(node)) {
+      // 编辑器自身的 cursor-text 是交互样式。祖先中的正文和嵌套编辑区仍受保护。
+      const parent = node.parentElement;
+      if (!parent?.closest?.(
+        '[data-testid="user-message-content"], [data-markdown-root], [role="code"], pre, code, ' +
+        '.monaco-editor, .editor-instance, .thought-content, .thinking-content, .thought-box, ' +
+        '[contenteditable], [data-lexical-editor="true"]'
+      )) {
+        node.setAttribute('aria-label', dictionary['Message input']);
+      }
+      return;
+    }
+
+    const id = node.getAttribute('data-testid');
+    const project = tag === 'BUTTON' && id === 'project-selector-trigger' && label.startsWith('Select project, current: ');
+    const location = tag === 'BUTTON' && id === 'location-selector-trigger' && label.startsWith('Where the agent runs, current: ');
+    const qrCode = tag === 'SVG' && node.getAttribute('role') === 'img' && label === 'Remote Control link';
+    if (!(project || location || qrCode) || isProtectedFromComposerLabel(node.parentElement)) return;
+
+    let translated = translateString(label);
+    if (location) {
+      const prefix = 'Where the agent runs, current: ';
+      const current = label.slice(prefix.length);
+      const status = current.match(/^(This Computer|Remote)(?=$| \()/);
+      const name = status ? translateString(status[0]) + current.slice(status[0].length) : current;
+      translated = '智能体运行位置，当前：' + name;
+    }
+    if (translated !== label) node.setAttribute('aria-label', translated);
+  }
+
   function translateNode(node) {
     if (!node) return;
+    translateControlAriaLabel(node);
 
     // 针对 INPUT / TEXTAREA：在确认其父容器不处于受保护代码区/用户消息区后，仅翻译其静态提示属性并立即返回
     if (node.nodeType === Node.ELEMENT_NODE) {
@@ -5897,6 +5939,7 @@
       // 1. 批量处理属性变更（严格遵守 shouldSkipNode 保护边界）
       if (pendingAttrNodes.size > 0) {
         for (const [target, attrs] of pendingAttrNodes) {
+          if (attrs.has('aria-label')) translateControlAriaLabel(target);
           const upperTag = (target.tagName || '').toUpperCase();
           const isInputLike = upperTag === 'INPUT' || upperTag === 'TEXTAREA';
           const canTranslateAttrs = isInputLike
@@ -6036,6 +6079,11 @@
     if (document.body) {
       try {
         translateNode(document.body);
+        for (const control of Array.from(document.querySelectorAll?.(
+          '[data-testid="project-selector-trigger"], [data-testid="location-selector-trigger"], svg[aria-label="Remote Control link"], [aria-label="Message input"]'
+        ) || [])) {
+          translateControlAriaLabel(control);
+        }
       } catch (e) {
         console.error('Translation scan error:', e);
       }
